@@ -2,7 +2,8 @@
 
 - [ ] Jimmy: answer `convo/convo v0.2.md` (nine questions); walk the palace and try the twelve sample pieces.
 - [ ] Jimmy: review the two proposed guards (explained plainly in `convo v0.2.md`) after the merge.
-- [ ] Family tables: paste `supabase/test_001_ofc.sql`, then `001_ofc_family.sql`, then `verify_001_ofc.sql` (not applied as of 2026-11-17; the tool's confirmation timed out, so the test has not run on the live database).
+- [x] Family tables and the private bucket `ofc-voice` are in the live database (checked 2027-01-01, read-only; no rows yet).
+- [ ] Paste `supabase/002_ofc_voice_link.sql`: links recordings that arrive after their thought, and takes back rights the default grants added (family sign-in currently holds update and truncate rights that `001` did not mean to give).
 - [ ] Sign in with the family login on a device; press Sync and Check database; record one voice note and confirm it uploads.
 - [ ] Read the research (`research/best_practices.md`); say what to look into next.
 - [ ] Check the reading list (`research/reading.md`) beyond the one abstract matched.

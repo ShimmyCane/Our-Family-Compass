@@ -1,6 +1,6 @@
 # Our Family Compass — Schematic
 
-Status: MVP 0.2.0 (headless-tested with a mocked database; not device-tested; family tables written, not applied)
+Status: MVP 0.3.0 (headless-tested with a stand-in database, `tests/smoke.js`; not device-tested; family tables applied, `002` waiting)
 Track: A. Family play, used first by a parent. It keeps the family look and puts everything secondary in ⚙️, but room sheets carry more words than a child's game because the reader is an adult doing the thinking. The children's side comes later and will be short on words. (To confirm in `convo/convo v0.1.md`.)
 
 ## Purpose
@@ -16,7 +16,7 @@ The framework in words is `framework.md`. This file describes the page.
 | ⚙️ holds | text size, compass needle, voice notes on or off, notes for improvement, family sign-in and database check, where my writing is kept, errors, version |
 | Panels | seven collapsible panels under the map; The path and Sample pieces open on a large screen, the rest closed |
 | Palette | Family Habits look: ink, paper and sun; offset shadows; asymmetric corners; polka dots |
-| Database | Family project, family sign-in (tables written, not applied) |
+| Database | Family project, family sign-in (tables applied; `002_ofc_voice_link.sql` waiting) |
 | Private data | thoughts, recordings and notes stay on the device and in the family database. Never in the repo |
 
 ## The palace (`data/framework.js`)
@@ -46,21 +46,23 @@ Twelve sample pieces, at least one of every kind, drafted from the starting conv
 - Device (local storage, try/catch): `ofc.settings`, `ofc.thoughts`, `ofc.notes`, `ofc.panels`, `ofc.framework` (a newer palace from the database), `ofc.session`. Recordings are in IndexedDB (`ofc-voice`).
 - Thought: `{ id, at, room, author, about, text, revises?, piece?, voice?, voice_path? }`. `id` and `at` never change.
 - Save a copy writes a JSON file of thoughts (no audio). Load a copy adds thoughts that are not already here and replaces nothing.
-- If the device cannot save, the header pill says "⚠️ not saving".
+- If the device cannot save, the header pill says "⚠️ not saving", a warning shows next to the button, and the browser asks before the page is closed. A recording the device cannot keep is held while the page is open (and sent if signed in).
+- Before writing thoughts or notes, anything another open tab has stored is taken in. A stored list that cannot be read is copied to `<key>.unreadable-<time>`, not written over.
+- Sync pulls thoughts 1000 at a time, sends only what the database lacks, and sends a thought's words even when its recording fails. A sign-in ends only when the refresh token is rejected (400 or 401).
 
-## Family database (Family project; SQL in `supabase/`, **not applied**)
-`001_ofc_family.sql`, with the rolled-back `test_001_ofc.sql` and the read-only `verify_001_ofc.sql`. Row-level security on, anon revoked, family sign-in only. Registered under app `our-family-compass`.
+## Family database (Family project; SQL in `supabase/`)
+`001_ofc_family.sql` (applied; checked 2027-01-01), with the rolled-back `test_001_ofc.sql` and the read-only `verify_001_ofc.sql`. Row-level security on, anon revoked, family sign-in only. Registered under app `our-family-compass`. `002_ofc_voice_link.sql` (**not applied**) lets the page fill an empty `voice_path` and removes extra default grants.
 | Object | Purpose | Family sign-in may |
 |---|---|---|
 | `ofc_notes` | notes for improvement | insert, read, update status |
-| `ofc_thoughts` | dated thoughts, append-only, `compass`, `revises`, `piece`, `voice_path` | insert, read (no update, no delete) |
+| `ofc_thoughts` | dated thoughts, append-only, `compass`, `revises`, `piece`, `voice_path` | insert, read (after `002`: fill an empty `voice_path` only; no delete) |
 | `ofc_pieces` | pieces: `data` (front and back as JSON), `author`, `entered_by`, `for_whom`, `revises`, `voice_path`, `deleted` | insert, read, update |
 | `ofc_framework` | the palace as JSON, one row per saved version; newest wins | insert, read |
 | bucket `ofc-voice` (private) | voice notes at `main/<id>.m4a` or `.webm` | listen, add |
 `compass` (default `main`) leaves room for several compasses or voices later.
 
 ## Planned, not built
-- Applying the SQL (Jimmy pastes it; see `todo.md`).
+- Applying `002_ofc_voice_link.sql` (Jimmy pastes it; see `todo.md`).
 - An editor for the palace and for pieces; moving the samples into `ofc_pieces`.
 - A form to add a village voice that arrived by email or text.
 - The children's mode: the same palace, with mini games and reading inside rooms.
