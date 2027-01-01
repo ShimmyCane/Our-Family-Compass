@@ -11,7 +11,8 @@ Track: A. Family play, used first by a parent (so room sheets carry more words t
 - Shared conventions: root `CLAUDE.md` (public repo, privacy)
 
 How to run: open `index.html` (no server or build; classic scripts, works from a file).
-Code map: `data/framework.js` (rooms with map places and connections, piece kinds, anatomy, path, risks: all the words on the page), `data/pieces.js` (sample pieces), `js/app.js` (map, room and piece sheets, thoughts, voice notes, ⚙️, notes), `js/family.js` (sign-in, sync, voice upload), `supabase/` (tables, written, not applied), `css/style.css`.
+Code map: `data/framework.js` (rooms with map places and connections, piece kinds, anatomy, path, risks: all the words on the page), `data/pieces.js` (sample pieces), `js/app.js` (map, room and piece sheets, thoughts, voice notes, ⚙️, notes), `js/family.js` (sign-in, sync, voice upload), `supabase/` (`001` applied, `002` waiting), `css/style.css`, `tests/smoke.js`.
+Tests: `NODE_PATH=$(npm root -g) node tests/smoke.js` (headless, network blocked, stand-in database).
 
 Project rules:
 - Public repo. This folder holds the **structure** only: rooms, questions, formats, rules. It never holds a family story, a relative's name or history, a child's answer, or a parent's answer to the Gate questions. Those stay on the device, in a `private/` folder, or later in the family database.
@@ -21,6 +22,6 @@ Project rules:
 - A source is quoted in a piece only after it is opened and checked. Research notes may list sources seen in search results, and must say they were not opened.
 - Page text is built with `textContent`; never `innerHTML` (thoughts and notes are typed text).
 - The palace is data. Rooms are added or moved in `data/framework.js` (or a newer `ofc_framework` row), never in drawing code. Bump `OFC.updated` when `framework.js` changes.
-- Supabase: Family project, tables `ofc_notes`, `ofc_thoughts`, `ofc_pieces`, `ofc_framework`, private bucket `ofc-voice`, publishable key only. Run `test_001_ofc`, then `001_ofc_family`, then `verify_001_ofc`. Thoughts are append-only (no update grant).
+- Supabase: Family project, tables `ofc_notes`, `ofc_thoughts`, `ofc_pieces`, `ofc_framework`, private bucket `ofc-voice`, publishable key only. `001_ofc_family` is applied (checked 2027-01-01). `002_ofc_voice_link.sql` is not yet applied. Thoughts are append-only: the one change allowed, after `002`, is filling an empty `voice_path`. `test_001_ofc.sql` predates the live default grants; do not rely on its `family_edit_blocked` line until `002` is in.
 - Research notes are general. Anything Claude understands about the family goes in a `private/` folder, never in the repo.
 - Bump `APP_VERSION` and add a `CHANGELOG` line in `js/app.js` for each user-visible change.

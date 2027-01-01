@@ -2,8 +2,10 @@
    Classic script, no build. All page text is set with textContent. */
 (function () {
   'use strict';
-  var APP_VERSION = '0.2.0';
-  var CHANGELOG = ['0.2.0 (2026-11-17): twelve sample pieces, room connections, family sign-in, rooms drawn from data.',
+  var APP_VERSION = '0.3.0';
+  var CHANGELOG = ['0.3.0 (2027-01-01): safer keeping. Warnings you can see when this device cannot save, two open tabs no longer overwrite each other, recordings no longer slip into another room, and sync copes with long histories and weak connections.',
+    '0.2.1 (2027-01-01): a See more projects link in ⚙️.',
+    '0.2.0 (2026-11-17): twelve sample pieces, room connections, family sign-in, rooms drawn from data.',
     '0.1.0 (2026-11-17): the framework as a palace of nine rooms, dated thoughts, six panels, notes.'];
   var K = { settings: 'ofc.settings', thoughts: 'ofc.thoughts', notes: 'ofc.notes', panels: 'ofc.panels', framework: 'ofc.framework' };
   var PIECES = Array.isArray(window.OFC_PIECES) ? window.OFC_PIECES : [];
@@ -27,11 +29,33 @@
   function load(key, fallback) {
     try { var v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch (e) { return fallback; }
   }
-  var storageOk = true;
+  var storageOk = true, unsaved = {};     // unsaved: keys whose last write failed
+  function markStorage() { storageOk = !Object.keys(unsaved).length; }
+  // Thoughts and notes are only ever added, so anything another tab has kept is taken in before writing.
+  function addStored(key, list) {
+    var kept = load(key, []), have = {};
+    if (!Array.isArray(kept)) return;
+    list.forEach(function (x) { have[x.id] = 1; });
+    kept.forEach(function (x) { if (x && x.id && !have[x.id]) list.push(x); });
+  }
   function store(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); storageOk = true; }
-    catch (e) { storageOk = false; logError('Could not save on this device: ' + e.message); }
+    if (key === K.thoughts || key === K.notes) addStored(key, value);
+    try { localStorage.setItem(key, JSON.stringify(value)); delete unsaved[key]; }
+    catch (e) { unsaved[key] = 1; logError('Could not save on this device: ' + e.message); }
+    markStorage();
     renderStoreLine();
+    return !unsaved[key];
+  }
+  // A stored list that cannot be read is set aside, never written over.
+  var setAside = false;
+  function loadList(key) {
+    var raw = null;
+    try { raw = localStorage.getItem(key); } catch (e) { return []; }
+    if (raw == null) return [];
+    try { var v = JSON.parse(raw); if (Array.isArray(v)) return v.filter(function (x) { return x && typeof x === 'object'; }); } catch (e) { /* set aside below */ }
+    setAside = true;
+    try { localStorage.setItem(key + '.unreadable-' + Date.now(), raw); } catch (e) { unsaved[key + '.unreadable'] = 1; markStorage(); }
+    return [];
   }
   function newId(p) { return p + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7); }
   function when(iso) {
@@ -60,11 +84,11 @@
   /* ---------- state ----------*/
   var DEFAULTS = { large: 0, motion: 1, voice: 0, showErrors: false, author: '' };
   var settings = Object.assign({}, DEFAULTS, load(K.settings, {}));
-  var thoughts = load(K.thoughts, []);
-  if (!Array.isArray(thoughts)) thoughts = [];
-  var notes = load(K.notes, []);
-  if (!Array.isArray(notes)) notes = [];
   var errors = [];
+  var thoughts = loadList(K.thoughts);
+  var notes = loadList(K.notes);
+  try { localStorage.setItem('ofc.probe', '1'); localStorage.removeItem('ofc.probe'); } catch (e) { unsaved.probe = 1; markStorage(); }
+  var memoryClips = {};    // recordings this device could not keep: held while the page is open
   var current = null;      // room on screen
   var about = '';          // question being answered
   var revises = '';        // id of the thought being changed
@@ -176,11 +200,13 @@
     return idb().then(function (db) {
       return new Promise(function (resolve, reject) {
         var tx = db.transaction('clips', 'readwrite'); tx.objectStore('clips').put(blob, id);
-        tx.oncomplete = function () { resolve(); }; tx.onerror = function () { reject(tx.error); };
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = tx.onabort = function () { reject(tx.error || new Error('The recording store is full or blocked.')); };
       });
     });
   }
   function getVoice(id) {
+    if (memoryClips[id]) return Promise.resolve(memoryClips[id]);
     return idb().then(function (db) {
       return new Promise(function (resolve, reject) {
         var r = db.transaction('clips').objectStore('clips').get(id);
@@ -194,20 +220,28 @@
     for (var i = 0; i < want.length; i++) if (MediaRecorder.isTypeSupported(want[i])) return want[i];
     return '';
   }
-  var rec = null, recStream = null, recChunks = [], recBlob = null, recTimer = null, recTick = null, recStart = 0;
+  var rec = null, recChunks = [], recBlob = null, recTimer = null, recTick = null, recStart = 0;
+  var recGen = 0, afterStop = null;    // recGen changes when a recording is thrown away, so a late one is ignored
   function recSay(msg) { $('voiceTime').textContent = msg; }
-  function stopStream() { if (recStream) { recStream.getTracks().forEach(function (t) { t.stop(); }); recStream = null; } }
+  function stopStream(stream) { stream.getTracks().forEach(function (t) { t.stop(); }); }
   function startRec() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { recSay('This browser cannot record here.'); return; }
+    var gen = ++recGen;
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-      recStream = stream; recChunks = [];
+      if (gen !== recGen) { stopStream(stream); return; }
+      recChunks = [];
       var mime = voiceMime();
       rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      rec.ondataavailable = function (e) { if (e.data && e.data.size) recChunks.push(e.data); };
+      var mine = rec;
+      rec.ondataavailable = function (e) { if (gen === recGen && e.data && e.data.size) recChunks.push(e.data); };
       rec.onstop = function () {
-        clearTimeout(recTimer); clearInterval(recTick); stopStream();
-        recBlob = recChunks.length ? new Blob(recChunks, { type: rec.mimeType || mime || 'audio/webm' }) : null;
+        stopStream(stream);
+        if (gen !== recGen) return;
+        clearTimeout(recTimer); clearInterval(recTick);
+        recBlob = recChunks.length ? new Blob(recChunks, { type: mine.mimeType || mime || 'audio/webm' }) : null;
         rec = null; renderVoice();
+        var next = afterStop; afterStop = null;
+        if (next) next();
       };
       rec.start(); recStart = Date.now();
       recTimer = setTimeout(stopRec, VOICE_MAX_MS);
@@ -216,6 +250,13 @@
     }).catch(function (e) { recSay('The microphone is not available: ' + e.message); logError('Microphone: ' + e.message); });
   }
   function stopRec() { if (rec && rec.state !== 'inactive') rec.stop(); }
+  function discardRec() {
+    var old = rec;
+    recGen++; rec = null; recBlob = null; afterStop = null;
+    clearTimeout(recTimer); clearInterval(recTick);
+    if (old && old.state !== 'inactive') old.stop();
+    renderVoice();
+  }
   function clearRec() { recBlob = null; renderVoice(); }
   function renderVoice() {
     $('voiceRow').hidden = !settings.voice;
@@ -291,32 +332,42 @@
     renderAbout();
     $('thoughtText').focus();
   }
+  var NOT_SAVED = 'This is NOT saved on this device (storage is blocked or full). Use Save a copy under “Everything I have written” before closing the page.';
+  var NO_CLIP = 'The thought was kept, but this device could not keep its recording. It stays only while this page is open.';
+  // o.say shows a warning next to the button that was pressed
   function addThought(o) {
     var t = { id: newId('t'), at: new Date().toISOString(), room: o.room, author: settings.author || '', about: o.about || '', text: o.text };
     if (o.revises) t.revises = o.revises;
     if (o.piece) t.piece = o.piece;
     if (o.voiceBlob) t.voice = true;
     thoughts.push(t);
-    store(K.thoughts, thoughts);
+    var saved = store(K.thoughts, thoughts);
+    function say(msg) { o.say(msg); $('loadResult').textContent = msg; }
+    if (!saved) say(NOT_SAVED);
     renderRoomThoughts(); renderAllThoughts(); renderCounts();
     function send() {
       if (window.Family && Family.signedIn()) Family.pushThoughts([t]).catch(function (e) { logError('Could not send the thought to the family database: ' + e.message); setStatus('check'); });
     }
     if (o.voiceBlob) {
-      putVoice(t.id, o.voiceBlob).then(send).catch(function (e) {
-        t.voice = false; store(K.thoughts, thoughts); renderRoomThoughts();
+      putVoice(t.id, o.voiceBlob).then(send, function (e) {
+        memoryClips[t.id] = o.voiceBlob;
         logError('The recording could not be kept on this device: ' + e.message);
-        $('loadResult').textContent = 'The thought was kept, but its recording could not be.';
+        say(saved ? NO_CLIP : NOT_SAVED);
+        send();
       });
     } else send();
-    return t;
+    return saved;
   }
+  function saveSaid(msg) { $('saveSaid').textContent = msg; }
   function saveThought() {
     var box = $('thoughtText'), text = box.value.trim();
     if (!text || !current) { box.focus(); return; }
+    // still recording: finish the recording first, then keep both together
+    if (rec && rec.state !== 'inactive') { afterStop = saveThought; stopRec(); return; }
     settings.author = $('authorName').value.trim();
     store(K.settings, settings);
-    addThought({ room: current.id, about: about, text: text, revises: revises, voiceBlob: recBlob });
+    saveSaid('');
+    addThought({ room: current.id, about: about, text: text, revises: revises, voiceBlob: recBlob, say: saveSaid });
     box.value = ''; revises = ''; recBlob = null; renderVoice();
     renderAbout();
   }
@@ -357,8 +408,8 @@
     here.forEach(function (p) { pl.appendChild(pieceCard(p)); });
     $('sheetPiecesHead').hidden = !here.length;
     $('authorName').value = settings.author || '';
-    $('thoughtText').value = '';
-    stopRec(); recBlob = null; renderVoice();
+    $('thoughtText').value = ''; saveSaid('');
+    discardRec();
     renderAbout(); renderRoomThoughts();
     $('veil').hidden = false;
     document.body.classList.add('sheetOpen');
@@ -368,9 +419,9 @@
   }
   function leaveDraft() {
     var draft = $('thoughtText').value.trim();
-    if ((draft || recBlob) && !window.confirm('Leave without keeping this thought?')) return false;
+    if ((draft || recBlob || rec) && !window.confirm('Leave without keeping this thought?')) return false;
     $('thoughtText').value = '';
-    stopRec(); recBlob = null; renderVoice();
+    discardRec();
     return true;
   }
   function closeRoom() {
@@ -430,8 +481,8 @@
       var said = el('p', 'hint'); said.setAttribute('role', 'status');
       keep.addEventListener('click', function () {
         var text = ta.value.trim(); if (!text) { ta.focus(); return; }
-        addThought({ room: p.room, about: p.title + ': ' + p.ask, text: text, piece: p.id });
-        ta.value = ''; said.textContent = 'Kept in ' + (room ? room.name : 'the room') + ', with today\u2019s date.';
+        var kept = addThought({ room: p.room, about: p.title + ': ' + p.ask, text: text, piece: p.id, say: function (m) { said.textContent = m; } });
+        ta.value = ''; if (kept) said.textContent = 'Kept in ' + (room ? room.name : 'the room') + ', with today\u2019s date.';
       });
       act.appendChild(ta); act.appendChild(keep); act.appendChild(said);
     }
@@ -638,7 +689,9 @@
     if (!text) return;
     var n = { id: newId('n'), at: new Date().toISOString(), status: 'open', text: text, where: where, version: APP_VERSION };
     notes.push(n);
-    box.value = ''; store(K.notes, notes); renderNotes();
+    box.value = '';
+    if (!store(K.notes, notes)) $('noteWhere').textContent = 'This note is NOT saved on this device. Use Copy notes before closing the page.';
+    renderNotes();
     if (window.Family && Family.signedIn()) Family.pushNotes([n]).catch(function (e) { logError('Could not send the note to the family database: ' + e.message); setStatus('check'); });
   }
   function buildNotes() {
@@ -652,10 +705,16 @@
     setNoteContext(); renderNotes();
   }
 
+  // ask before closing when something exists only in this open page
+  window.addEventListener('beforeunload', function (e) {
+    if (!storageOk || Object.keys(memoryClips).length) { e.preventDefault(); e.returnValue = ''; }
+  });
+
   /* ---------- start ---------- */
   try {
     drawMap(); buildPanels(); buildSettings(); buildNotes();
     renderSettings(); renderCounts(); renderAllThoughts();
+    if (setAside) $('loadResult').textContent = 'Some earlier writing on this device could not be read. It was set aside, not deleted.';
   } catch (e) { logError('Start failed: ' + e.message); }
 
   // for the smoke test
@@ -663,7 +722,7 @@
     info: function () { return { version: APP_VERSION, framework: D.version, rooms: D.rooms.length, pieces: PIECES.length, thoughts: thoughts.length, notes: notes.length, errors: errors.slice(), storageOk: storageOk, status: dbState }; },
     open: openRoom, openPiece: openPiece, merge: mergeThoughts, mergeList: function (list) { return mergeThoughts(JSON.stringify(list || [])); },
     voiceBlob: getVoice,
-    setVoicePath: function (id, path) { thoughts.forEach(function (t) { if (t.id === id) t.voice_path = path; }); store(K.thoughts, thoughts); renderAllThoughts(); renderRoomThoughts(); },
+    setVoicePath: function (id, path) { delete memoryClips[id]; thoughts.forEach(function (t) { if (t.id === id) t.voice_path = path; }); store(K.thoughts, thoughts); renderAllThoughts(); renderRoomThoughts(); },
     thoughts: function () { return thoughts.slice(); }, notes: function () { return notes.slice(); },
     framework: function () { return D; }, keepFramework: keepFramework, setStatus: setStatus, logError: logError, validPieces: function () {
       var kinds = (D.kinds || []).map(function (k) { return k.name; }), seen = {};
