@@ -2,8 +2,9 @@
    Classic script, no build. All page text is set with textContent. */
 (function () {
   'use strict';
-  var APP_VERSION = '0.2.0';
-  var CHANGELOG = ['0.2.0 (2026-11-17): twelve sample pieces, room connections, family sign-in, rooms drawn from data.',
+  var APP_VERSION = '0.2.1';
+  var CHANGELOG = ['0.2.1 (2027-01-01): a See more projects link in ⚙️.',
+    '0.2.0 (2026-11-17): twelve sample pieces, room connections, family sign-in, rooms drawn from data.',
     '0.1.0 (2026-11-17): the framework as a palace of nine rooms, dated thoughts, six panels, notes.'];
   var K = { settings: 'ofc.settings', thoughts: 'ofc.thoughts', notes: 'ofc.notes', panels: 'ofc.panels', framework: 'ofc.framework' };
   var PIECES = Array.isArray(window.OFC_PIECES) ? window.OFC_PIECES : [];
